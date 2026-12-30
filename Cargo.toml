@@ -3,4 +3,16 @@ name = "polybake"
 version = "0.1.0"
 edition = "2024"
 
+[lib]
+# The library has no benchmarks of its own. Without this, `cargo bench -- <criterion flags>`
+# also passes those flags to the unit-test harness, which rejects them.
+bench = false
+
 [dependencies]
+
+[dev-dependencies]
+criterion = "0.8.2"
+
+[[bench]]
+name = "eval"
+harness = false

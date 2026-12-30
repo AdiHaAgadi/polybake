@@ -1,7 +1,4 @@
 //! Tests that use only the public API, the way a user of the crate would.
-
-use std::f64::consts::PI;
-
 use polybake::{ApproxError, Approximation, MAX_DEGREE};
 
 #[test]

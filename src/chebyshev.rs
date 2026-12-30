@@ -22,7 +22,7 @@ fn from_unit(t: f64, a: f64, b: f64) -> f64 {
 }
 
 /// Call `f` at `x`. Fails if the result is NaN or infinite.
-fn sample(f: impl Fn(f64) -> f64, x: f64) -> Result<f64, ApproxError> {
+pub(crate) fn sample(f: impl Fn(f64) -> f64, x: f64) -> Result<f64, ApproxError> {
     let value = f(x);
     if value.is_finite() {
         Ok(value)
@@ -84,16 +84,57 @@ pub(crate) fn max_error(
     a: f64,
     b: f64,
 ) -> Result<f64, ApproxError> {
+    worst_error(a, b, |x| Ok((sample(&f, x)? - eval(coeffs, a, b, x)).abs()))
+}
+
+/// Largest `error_at(x)` over [`ERROR_SAMPLES`] evenly spaced points of
+/// `[a, b]`, ends included. Stops at the first error.
+pub(crate) fn worst_error(
+    a: f64,
+    b: f64,
+    error_at: impl Fn(f64) -> Result<f64, ApproxError>,
+) -> Result<f64, ApproxError> {
     let last = (ERROR_SAMPLES - 1) as f64;
     let mut worst = 0.0_f64;
     for i in 0..ERROR_SAMPLES {
-        let x = a + (b - a) * (i as f64 / last);
-        let error = (sample(&f, x)? - eval(coeffs, a, b, x)).abs();
+        let error = error_at(a + (b - a) * (i as f64 / last))?;
         // `f64::max` quietly ignores NaN, so a NaN error has to be turned
         // into the worst value on purpose.
         worst = if error.is_nan() { f64::INFINITY } else { worst.max(error) };
     }
     Ok(worst)
+}
+
+/// Rewrite the Chebyshev series `Σ c_k T_k(t)` as `Σ p_k t^k`.
+///
+/// Each `T_k` is built in powers of t with the recurrence
+/// `T_(k+1) = 2t·T_k − T_(k−1)`, and `c_k` times it is added to the result.
+/// The coefficients of `T_k` grow like `2^k` with alternating signs, so the
+/// sum cancels more and more digits as the degree goes up.
+pub(crate) fn to_power_basis(coeffs: &[f64]) -> Vec<f64> {
+    let n = coeffs.len();
+    let mut power = vec![0.0; n];
+    let mut t_prev = vec![0.0; n]; // T_(k-1), all zero before T_0
+    let mut t_k = vec![0.0; n];
+    t_k[0] = 1.0; // T_0 = 1
+
+    for (k, &c) in coeffs.iter().enumerate() {
+        for (p, &t) in power.iter_mut().zip(&t_k) {
+            *p += c * t;
+        }
+        if k + 1 == n {
+            break;
+        }
+        // T_1 = t·T_0 is the one step without the factor 2.
+        let factor = if k == 0 { 1.0 } else { 2.0 };
+        let mut t_next = vec![0.0; n];
+        for i in 0..n {
+            let shifted = if i > 0 { factor * t_k[i - 1] } else { 0.0 };
+            t_next[i] = shifted - t_prev[i];
+        }
+        t_prev = std::mem::replace(&mut t_k, t_next);
+    }
+    power
 }
 
 #[cfg(test)]
@@ -119,6 +160,16 @@ mod tests {
         let cubic = |x: f64| x * x * x - 2.0 * x + 1.0;
         let coeffs = fit(cubic, -3.0, 5.0, 3).unwrap();
         assert!(max_error(cubic, &coeffs, -3.0, 5.0).unwrap() < 1e-12);
+    }
+
+    #[test]
+    fn chebyshev_polynomials_in_powers_of_t() {
+        // T2 = 2t² − 1, T3 = 4t³ − 3t, T4 = 8t⁴ − 8t² + 1
+        assert_eq!(to_power_basis(&[0.0, 0.0, 1.0]), vec![-1.0, 0.0, 2.0]);
+        assert_eq!(to_power_basis(&[0.0, 0.0, 0.0, 1.0]), vec![0.0, -3.0, 0.0, 4.0]);
+        assert_eq!(to_power_basis(&[0.0, 0.0, 0.0, 0.0, 1.0]), vec![1.0, 0.0, -8.0, 0.0, 8.0]);
+        assert_eq!(to_power_basis(&[3.0, 2.0]), vec![3.0, 2.0]);
+        assert_eq!(to_power_basis(&[5.0]), vec![5.0]);
     }
 
     #[test]
