@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use crate::{ApproxError, chebyshev};
+use crate::{ApproxError, Polynomial, chebyshev};
 
 /// The highest degree [`Approximation::new`] tries before it gives up.
 pub const MAX_DEGREE: usize = 50;
@@ -155,6 +155,15 @@ impl Approximation {
     /// The largest error measured at 1001 evenly spaced points in the range.
     pub fn max_error(&self) -> f64 {
         self.max_error
+    }
+
+    /// Convert to a [`Polynomial`] in powers of `t = (x - center) * scale`,
+    /// which is faster to evaluate.
+    ///
+    /// The conversion loses some accuracy, more at high degrees, so check
+    /// the result with [`Polynomial::max_error`].
+    pub fn to_polynomial(&self) -> Polynomial {
+        Polynomial::from_chebyshev(&self.coeffs, self.a, self.b)
     }
 }
 
